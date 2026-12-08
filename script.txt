@@ -67,12 +67,11 @@
     const oldPanel = document.getElementById('souza-panel');
     if (oldPanel) oldPanel.remove();
 
-    // Estado principal (retrato estilo Moto G20)
     const resolution = { width: 720, height: 1280 };
     let currentMediaUrl = null;
     let currentImageObj = null;
     let zoomLevel = 1;
-    let noiseIntensity = 12;
+    let noiseIntensity = 8;
     let offsetX = 0;
     let offsetY = 0;
     let animFrameId = null;
@@ -80,6 +79,7 @@
     let captureCtx = null;
     let liveStream = null;
     let hookInstalled = false;
+    let freezeMotion = false;
 
     const baseMaxOffset = 60;
 
@@ -88,8 +88,7 @@
     }
 
     function getVideoTargets() {
-        const list = Array.from(document.querySelectorAll('video'));
-        return list;
+        return Array.from(document.querySelectorAll('video'));
     }
 
     function ensureCanvas() {
@@ -110,13 +109,9 @@
     function buildFreshStream() {
         ensureCanvas();
         if (typeof captureCanvas.captureStream !== 'function') return null;
-        if (liveStream) {
-            liveStream.getTracks().forEach(t => {
-                try { t.stop(); } catch (_) {}
-            });
-            liveStream = null;
+        if (!liveStream) {
+            liveStream = captureCanvas.captureStream(30);
         }
-        liveStream = captureCanvas.captureStream(30);
         return liveStream;
     }
 
@@ -146,7 +141,7 @@
                 if (currentImageObj) {
                     const stream = buildFreshStream();
                     if (stream) {
-                        setTimeout(attachStreamToVideos, 120);
+                        setTimeout(attachStreamToVideos, 100);
                         return stream;
                     }
                 }
@@ -161,7 +156,7 @@
                 if (currentImageObj) {
                     const stream = buildFreshStream();
                     if (stream) {
-                        setTimeout(attachStreamToVideos, 120);
+                        setTimeout(attachStreamToVideos, 100);
                         if (typeof success === 'function') success(stream);
                         return;
                     }
@@ -175,7 +170,6 @@
 
     installCameraHook();
 
-    // Interface compacta para celular
     const panel = document.createElement('div');
     panel.id = 'souza-panel';
     panel.style.boxSizing = 'border-box';
@@ -203,7 +197,6 @@
     panel.style.backdropFilter = 'blur(8px)';
     (document.body || document.documentElement).appendChild(panel);
 
-    // Cabeçalho com marca "souza"
     let isMinimized = false;
     const headerBar = document.createElement('div');
     headerBar.style.cssText = [
@@ -270,7 +263,6 @@
         toggleMinimize();
     });
 
-    // Botão Selecionar Foto
     const btnPhoto = document.createElement('button');
     btnPhoto.textContent = '⊕ Selecionar Foto';
     styleButton(btnPhoto, {
@@ -306,6 +298,28 @@
     });
     content.appendChild(btnApplyCam);
 
+    const btnFreeze = document.createElement('button');
+    btnFreeze.textContent = '⏸ Travar p/ Captura';
+    styleButton(btnFreeze, {
+        width: '100%',
+        padding: '6px 8px',
+        borderRadius: '9px',
+        border: '1px solid rgba(255, 196, 0, 0.35)',
+        background: 'rgba(255, 196, 0, 0.12)',
+        color: '#ffe07d',
+        fontWeight: '700',
+        fontSize: '10px',
+        cursor: 'pointer'
+    });
+    btnFreeze.addEventListener('click', () => {
+        freezeMotion = !freezeMotion;
+        btnFreeze.textContent = freezeMotion ? '▶ Destravar Quadro' : '⏸ Travar p/ Captura';
+        btnFreeze.style.borderColor = freezeMotion ? 'rgba(0, 255, 153, 0.45)' : 'rgba(255, 196, 0, 0.35)';
+        btnFreeze.style.background = freezeMotion ? 'rgba(0, 255, 153, 0.16)' : 'rgba(255, 196, 0, 0.12)';
+        btnFreeze.style.color = freezeMotion ? '#8effcf' : '#ffe07d';
+    });
+    content.appendChild(btnFreeze);
+
     const btnDelete = document.createElement('button');
     btnDelete.textContent = '✕ Excluir';
     styleButton(btnDelete, {
@@ -322,7 +336,6 @@
     });
     content.appendChild(btnDelete);
 
-    // Joystick analógico + botões direcionais
     const joyWrap = document.createElement('div');
     joyWrap.style.cssText = [
         'padding: 7px',
@@ -505,7 +518,6 @@
     joyPad.addEventListener('pointerup', stopJoyDrag);
     joyPad.addEventListener('pointercancel', stopJoyDrag);
 
-    // Movimentação viva
     const liveMoveRow = document.createElement('div');
     liveMoveRow.style.cssText = [
         'padding: 6px 8px',
@@ -523,14 +535,13 @@
 
     const liveMoveToggle = document.createElement('input');
     liveMoveToggle.type = 'checkbox';
-    liveMoveToggle.checked = true;
+    liveMoveToggle.checked = false;
     liveMoveToggle.style.cssText = 'width: 15px; height: 15px; margin: 0; cursor: pointer; accent-color: #00e5ff;';
 
     liveMoveRow.appendChild(liveMoveLabel);
     liveMoveRow.appendChild(liveMoveToggle);
     content.appendChild(liveMoveRow);
 
-    // Controles de Zoom e Ruído
     function createStepControl(icon, label, min, max, step, initialVal, onChange) {
         const wrap = document.createElement('div');
         wrap.style.cssText = [
@@ -616,7 +627,7 @@
         return wrap;
     }
 
-    content.appendChild(createStepControl('🔍', 'Zoom', 1, 2, 0.05, zoomLevel, val => {
+    content.appendChild(createStepControl('🔍', 'Zoom', 0.85, 2, 0.05, zoomLevel, val => {
         zoomLevel = val;
         const zoomFactor = Math.max(1, zoomLevel);
         const scaledMax = baseMaxOffset / zoomFactor;
@@ -656,12 +667,10 @@
             }
 
             let jX = 0, jY = 0;
-            if (liveMoveToggle.checked) {
+            if (liveMoveToggle.checked && !freezeMotion) {
                 const time = Date.now() / 1000;
-                jX = Math.sin(time * 0.7) * 0.8 + Math.sin(time * 1.3) * 0.4;
-                jY = Math.cos(time * 0.5) * 0.6 + Math.cos(time * 1.1) * 0.3;
-                jX += (Math.random() - 0.5) * 0.2;
-                jY += (Math.random() - 0.5) * 0.2;
+                jX = Math.sin(time * 0.7) * 0.5;
+                jY = Math.cos(time * 0.5) * 0.4;
             }
 
             ctx.save();
@@ -672,12 +681,12 @@
             ctx.restore();
 
             if (noiseIntensity > 0) {
-                const count = Math.floor((w * h) * (noiseIntensity / 100) * 0.05);
+                const count = Math.floor((w * h) * (noiseIntensity / 100) * 0.03);
                 for (let i = 0; i < count; i++) {
                     const x = (Math.random() * w) | 0;
                     const y = (Math.random() * h) | 0;
                     const shade = Math.random() > 0.5 ? 255 : 0;
-                    ctx.fillStyle = `rgba(${shade},${shade},${shade},${Math.min(0.32, noiseIntensity * 0.008)})`;
+                    ctx.fillStyle = `rgba(${shade},${shade},${shade},${Math.min(0.22, noiseIntensity * 0.006)})`;
                     ctx.fillRect(x, y, 2, 2);
                 }
             }
