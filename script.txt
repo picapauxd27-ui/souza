@@ -254,4 +254,218 @@
             ? Math.max(TARGET_W / loadedImg.naturalWidth, TARGET_H / loadedImg.naturalHeight)
             : 1;
         const drawW = loadedImg ? loadedImg.naturalWidth * baseScale * state.zoom : TARGET_W;
-        const drawH = loadedImg ? loadedImg.naturalHeight * base
+        const drawH = loadedImg ? loadedImg.naturalHeight * baseScale * state.zoom : TARGET_H;
+        return {
+            maxX: Math.max(40, Math.abs(drawW - TARGET_W) * 0.5 + 80),
+            maxY: Math.max(40, Math.abs(drawH - TARGET_H) * 0.5 + 80)
+        };
+    }
+
+    let joyDragging = false;
+    let joyNormX = 0;
+    let joyNormY = 0;
+    const maxKnobRadius = 26;
+
+    function updateKnobFromPointer(clientX, clientY) {
+        const rect = joyWrap.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        let dx = clientX - cx;
+        let dy = clientY - cy;
+        const dist = Math.hypot(dx, dy);
+        if (dist > maxKnobRadius) {
+            dx = (dx / dist) * maxKnobRadius;
+            dy = (dy / dist) * maxKnobRadius;
+        }
+        joyKnob.style.left = `${rect.width / 2 - 15 + dx}px`;
+        joyKnob.style.top = `${rect.height / 2 - 15 + dy}px`;
+        joyNormX = dx / maxKnobRadius;
+        joyNormY = dy / maxKnobRadius;
+    }
+
+    function resetKnob() {
+        joyDragging = false;
+        joyNormX = 0;
+        joyNormY = 0;
+        joyKnob.style.left = '27px';
+        joyKnob.style.top = '27px';
+    }
+
+    joyWrap.addEventListener('pointerdown', e => {
+        e.preventDefault();
+        joyDragging = true;
+        joyWrap.setPointerCapture(e.pointerId);
+        updateKnobFromPointer(e.clientX, e.clientY);
+    });
+
+    joyWrap.addEventListener('pointermove', e => {
+        if (!joyDragging) return;
+        updateKnobFromPointer(e.clientX, e.clientY);
+    });
+
+    joyWrap.addEventListener('pointerup', resetKnob);
+    joyWrap.addEventListener('pointercancel', resetKnob);
+
+    const zoomLabel = document.createElement('div');
+    zoomLabel.textContent = 'Zoom: 1.00x';
+    zoomLabel.style.cssText = 'font-size: 10px; color: #cfdbe6;';
+    content.appendChild(zoomLabel);
+
+    const zoomRange = document.createElement('input');
+    zoomRange.type = 'range';
+    zoomRange.min = '100';
+    zoomRange.max = '250';
+    zoomRange.value = '100';
+    zoomRange.style.width = '100%';
+    zoomRange.addEventListener('input', () => {
+        state.zoom = Number(zoomRange.value) / 100;
+        zoomLabel.textContent = `Zoom: ${state.zoom.toFixed(2)}x`;
+    });
+    content.appendChild(zoomRange);
+
+    const noiseLabel = document.createElement('div');
+    noiseLabel.textContent = 'Ruído: 4%';
+    noiseLabel.style.cssText = 'font-size: 10px; color: #cfdbe6;';
+    content.appendChild(noiseLabel);
+
+    const noiseRange = document.createElement('input');
+    noiseRange.type = 'range';
+    noiseRange.min = '0';
+    noiseRange.max = '25';
+    noiseRange.value = '4';
+    noiseRange.style.width = '100%';
+    noiseRange.addEventListener('input', () => {
+        const v = Number(noiseRange.value);
+        state.noise = v / 100;
+        noiseLabel.textContent = `Ruído: ${v}%`;
+    });
+    content.appendChild(noiseRange);
+
+    const liveBtn = document.createElement('button');
+    liveBtn.textContent = 'Movimento: OFF';
+    styleButton(liveBtn, {
+        width: '100%',
+        padding: '6px 8px',
+        borderRadius: '8px',
+        border: '1px solid rgba(255, 255, 255, 0.18)',
+        background: 'rgba(255, 255, 255, 0.06)',
+        color: '#e8edf2',
+        fontSize: '10px',
+        fontWeight: '700',
+        cursor: 'pointer'
+    });
+    liveBtn.addEventListener('click', () => {
+        liveMoveEnabled = !liveMoveEnabled;
+        liveBtn.textContent = liveMoveEnabled ? 'Movimento: ON' : 'Movimento: OFF';
+        liveBtn.style.borderColor = liveMoveEnabled
+            ? 'rgba(0, 229, 255, 0.6)'
+            : 'rgba(255, 255, 255, 0.18)';
+    });
+    content.appendChild(liveBtn);
+
+    const injectBtn = document.createElement('button');
+    injectBtn.textContent = 'Ativar Stream';
+    styleButton(injectBtn, {
+        width: '100%',
+        padding: '6px 8px',
+        borderRadius: '8px',
+        border: '1px solid rgba(0, 255, 163, 0.4)',
+        background: 'rgba(0, 255, 163, 0.15)',
+        color: '#a8ffdf',
+        fontSize: '10px',
+        fontWeight: '700',
+        cursor: 'pointer'
+    });
+    content.appendChild(injectBtn);
+
+    function stopStreamTracks() {
+        if (activeStream) {
+            activeStream.getTracks().forEach(t => t.stop());
+            activeStream = null;
+        }
+    }
+
+    injectBtn.addEventListener('click', () => {
+        startRenderLoop();
+        stopStreamTracks();
+        if (typeof canvas.captureStream === 'function') {
+            activeStream = canvas.captureStream(30);
+            if (navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function') {
+                const streamRef = activeStream;
+                navigator.mediaDevices.getUserMedia = async function() {
+                    return streamRef;
+                };
+            }
+            injectBtn.textContent = 'Stream Ativo';
+            statusText.textContent = `${TARGET_W}x${TARGET_H} @ 30fps`;
+        } else {
+            statusText.textContent = 'captureStream indisponível';
+        }
+    });
+
+    function drawNoiseOverlay(amount) {
+        if (amount <= 0) return;
+        const count = Math.floor((TARGET_W * TARGET_H) * amount * 0.06);
+        for (let i = 0; i < count; i++) {
+            const x = (Math.random() * TARGET_W) | 0;
+            const y = (Math.random() * TARGET_H) | 0;
+            const bright = Math.random() > 0.5 ? 255 : 0;
+            ctx.fillStyle = `rgba(${bright},${bright},${bright},${Math.min(0.35, amount * 1.4)})`;
+            ctx.fillRect(x, y, 2, 2);
+        }
+    }
+
+    function renderFrame() {
+        const limits = getSafeOffsetLimit();
+        if (joyDragging) {
+            state.offsetX += joyNormX * 8;
+            state.offsetY += joyNormY * 8;
+        }
+        if (liveMoveEnabled) {
+            state.phase += 0.04;
+            state.offsetX += Math.cos(state.phase) * 0.9;
+            state.offsetY += Math.sin(state.phase * 1.3) * 0.7;
+        }
+
+        state.offsetX = Math.max(-limits.maxX, Math.min(limits.maxX, state.offsetX));
+        state.offsetY = Math.max(-limits.maxY, Math.min(limits.maxY, state.offsetY));
+
+        ctx.fillStyle = '#0b0f14';
+        ctx.fillRect(0, 0, TARGET_W, TARGET_H);
+
+        if (loadedImg) {
+            const baseScale = Math.max(TARGET_W / loadedImg.naturalWidth, TARGET_H / loadedImg.naturalHeight);
+            const drawW = loadedImg.naturalWidth * baseScale * state.zoom;
+            const drawH = loadedImg.naturalHeight * baseScale * state.zoom;
+            const dx = (TARGET_W - drawW) / 2 + state.offsetX;
+            const dy = (TARGET_H - drawH) / 2 + state.offsetY;
+            ctx.drawImage(loadedImg, dx, dy, drawW, drawH);
+        } else {
+            ctx.fillStyle = '#8fa3b5';
+            ctx.font = 'bold 28px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText('souza contas', TARGET_W / 2, TARGET_H / 2 - 16);
+            ctx.font = '18px sans-serif';
+            ctx.fillText('Selecione uma foto no painel', TARGET_W / 2, TARGET_H / 2 + 20);
+        }
+
+        drawNoiseOverlay(state.noise);
+        animId = requestAnimationFrame(renderFrame);
+    }
+
+    function startRenderLoop() {
+        if (animId !== null) {
+            cancelAnimationFrame(animId);
+            animId = null;
+        }
+        animId = requestAnimationFrame(renderFrame);
+    }
+
+    minBtn.addEventListener('click', () => {
+        isMinimized = !isMinimized;
+        content.style.display = isMinimized ? 'none' : 'flex';
+        minBtn.textContent = isMinimized ? '▸' : '▾';
+    });
+
+    startRenderLoop();
+})();
