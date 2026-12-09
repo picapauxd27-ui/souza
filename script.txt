@@ -67,7 +67,14 @@
     const oldPanel = document.getElementById('souza-panel');
     if (oldPanel) oldPanel.remove();
 
-    const resolution = { width: 720, height: 1280 };
+    const presets = [
+        { width: 720, height: 1280, label: '720x1280' },
+        { width: 1080, height: 1920, label: '1080x1920' },
+        { width: 960, height: 1280, label: '960x1280' }
+    ];
+    let presetIndex = 0;
+    const resolution = { width: presets[0].width, height: presets[0].height };
+
     let currentMediaUrl = null;
     let currentImageObj = null;
     let zoomLevel = 1;
@@ -91,37 +98,51 @@
         return Array.from(document.querySelectorAll('video'));
     }
 
-    function ensureCanvas() {
+    function ensureCanvas(forceResize = false) {
         if (!captureCanvas) {
             captureCanvas = document.createElement('canvas');
-            captureCanvas.width = resolution.width;
-            captureCanvas.height = resolution.height;
             captureCtx = captureCanvas.getContext('2d', {
                 alpha: false,
                 desynchronized: true,
                 willReadFrequently: true
             });
+            forceResize = true;
+        }
+        if (forceResize || captureCanvas.width !== resolution.width || captureCanvas.height !== resolution.height) {
+            captureCanvas.width = resolution.width;
+            captureCanvas.height = resolution.height;
             captureCtx.imageSmoothingEnabled = true;
             captureCtx.imageSmoothingQuality = 'high';
         }
     }
 
-    function buildFreshStream() {
-        ensureCanvas();
+    function stopStreamTracks() {
+        if (liveStream) {
+            liveStream.getTracks().forEach(track => {
+                try { track.stop(); } catch (_) {}
+            });
+            liveStream = null;
+        }
+    }
+
+    function ensureStream() {
+        ensureCanvas(false);
         if (typeof captureCanvas.captureStream !== 'function') return null;
-        if (!liveStream) {
+        if (!liveStream || liveStream.getVideoTracks().every(t => t.readyState === 'ended')) {
             liveStream = captureCanvas.captureStream(30);
         }
         return liveStream;
     }
 
     function attachStreamToVideos() {
-        if (!currentImageObj || !liveStream) return;
+        if (!currentImageObj) return;
+        const stream = ensureStream();
+        if (!stream) return;
         const videos = getVideoTargets();
         videos.forEach(videoEl => {
             try {
-                if (videoEl.srcObject !== liveStream) {
-                    videoEl.srcObject = liveStream;
+                if (videoEl.srcObject !== stream) {
+                    videoEl.srcObject = stream;
                 }
                 videoEl.muted = true;
                 videoEl.playsInline = true;
@@ -139,9 +160,9 @@
             const origGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
             navigator.mediaDevices.getUserMedia = async function(constraints) {
                 if (currentImageObj) {
-                    const stream = buildFreshStream();
+                    const stream = ensureStream();
                     if (stream) {
-                        setTimeout(attachStreamToVideos, 100);
+                        setTimeout(attachStreamToVideos, 120);
                         return stream;
                     }
                 }
@@ -154,9 +175,9 @@
             const boundLegacy = legacyFn.bind(navigator);
             const wrappedLegacy = function(constraints, success, error) {
                 if (currentImageObj) {
-                    const stream = buildFreshStream();
+                    const stream = ensureStream();
                     if (stream) {
-                        setTimeout(attachStreamToVideos, 100);
+                        setTimeout(attachStreamToVideos, 120);
                         if (typeof success === 'function') success(stream);
                         return;
                     }
@@ -279,9 +300,39 @@
     content.appendChild(btnPhoto);
 
     const statusBadge = document.createElement('div');
-    statusBadge.textContent = 'Nenhuma foto';
+    statusBadge.textContent = `Pronto (${resolution.width}x${resolution.height})`;
     statusBadge.style.cssText = 'font-size: 10px; color: #9db0c2; text-align: center;';
     content.appendChild(statusBadge);
+
+    const btnRes = document.createElement('button');
+    btnRes.textContent = `▤ Res: ${presets[presetIndex].label}`;
+    styleButton(btnRes, {
+        width: '100%',
+        padding: '5px 8px',
+        borderRadius: '8px',
+        border: '1px solid rgba(0, 229, 255, 0.25)',
+        background: 'rgba(0, 229, 255, 0.08)',
+        color: '#b8efff',
+        fontWeight: '700',
+        fontSize: '10px',
+        cursor: 'pointer'
+    });
+    btnRes.addEventListener('click', () => {
+        presetIndex = (presetIndex + 1) % presets.length;
+        resolution.width = presets[presetIndex].width;
+        resolution.height = presets[presetIndex].height;
+        btnRes.textContent = `▤ Res: ${presets[presetIndex].label}`;
+        ensureCanvas(true);
+        if (currentImageObj) {
+            stopStreamTracks();
+            ensureStream();
+            attachStreamToVideos();
+            statusBadge.textContent = `Ativo (${resolution.width}x${resolution.height})`;
+        } else {
+            statusBadge.textContent = `Pronto (${resolution.width}x${resolution.height})`;
+        }
+    });
+    content.appendChild(btnRes);
 
     const btnApplyCam = document.createElement('button');
     btnApplyCam.textContent = '↺ Aplicar na Câmera';
@@ -641,7 +692,7 @@
     }));
 
     function drawFrame() {
-        ensureCanvas();
+        ensureCanvas(false);
         const w = resolution.width;
         const h = resolution.height;
         const ctx = captureCtx;
@@ -706,7 +757,7 @@
     function activateVirtualCamera() {
         if (!currentImageObj) return;
         installCameraHook();
-        buildFreshStream();
+        ensureStream();
         startLoop();
         attachStreamToVideos();
         statusBadge.textContent = `Ativo (${resolution.width}x${resolution.height})`;
@@ -753,15 +804,10 @@
             try { URL.revokeObjectURL(currentMediaUrl); } catch (_) {}
             currentMediaUrl = null;
         }
-        if (liveStream) {
-            liveStream.getTracks().forEach(t => {
-                try { t.stop(); } catch (_) {}
-            });
-            liveStream = null;
-        }
+        stopStreamTracks();
         btnPhoto.textContent = '⊕ Selecionar Foto';
         btnDelete.style.display = 'none';
-        statusBadge.textContent = 'Nenhuma foto';
+        statusBadge.textContent = `Pronto (${resolution.width}x${resolution.height})`;
     });
 
     startLoop();
