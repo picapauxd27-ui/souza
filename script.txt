@@ -201,17 +201,19 @@
 
     hookCamera();
 
-    function getRealtimeMotion(timeSec) {
+    function getLivenessFrame(t) {
         const driftX =
-            Math.sin(timeSec * 0.82) * 2.0 +
-            Math.sin(timeSec * 1.62 + 0.5) * 0.75;
+            Math.sin(t * 0.73) * 1.8 +
+            Math.sin(t * 1.61 + 0.4) * 0.7 +
+            Math.cos(t * 2.47 + 1.1) * 0.25;
         const driftY =
-            Math.cos(timeSec * 0.64) * 1.55 +
-            Math.sin(timeSec * 1.3 + 1.2) * 0.6;
-        const breathScale = 1 + Math.sin(timeSec * 0.96) * 0.0068;
-        const microTilt = Math.sin(timeSec * 0.52) * 0.0032;
-        const toneShift = Math.sin(timeSec * 1.9) * 0.0045;
-        return { driftX, driftY, breathScale, microTilt, toneShift };
+            Math.cos(t * 0.59) * 1.4 +
+            Math.sin(t * 1.27 + 1.3) * 0.55 +
+            Math.sin(t * 2.13 + 0.2) * 0.2;
+        const breathScale = 1 + Math.sin(t * 0.88) * 0.006 + Math.cos(t * 1.91) * 0.002;
+        const microTilt = Math.sin(t * 0.47) * 0.0028 + Math.cos(t * 1.19) * 0.0012;
+        const lightWave = Math.sin(t * 1.75) * 0.004 + Math.cos(t * 3.1) * 0.0015;
+        return { driftX, driftY, breathScale, microTilt, lightWave };
     }
 
     function render(now) {
@@ -241,7 +243,7 @@
             }
 
             const t = now / 1000;
-            const life = getRealtimeMotion(t);
+            const life = getLivenessFrame(t);
 
             ctx.save();
             ctx.translate(width / 2, height / 2);
@@ -256,10 +258,10 @@
                 drawH
             );
 
-            if (Math.abs(life.toneShift) > 0.0001) {
-                ctx.fillStyle = life.toneShift > 0
-                    ? `rgba(255, 250, 240, ${life.toneShift.toFixed(4)})`
-                    : `rgba(10, 12, 16, ${Math.abs(life.toneShift).toFixed(4)})`;
+            if (Math.abs(life.lightWave) > 0.0001) {
+                ctx.fillStyle = life.lightWave > 0
+                    ? `rgba(255, 252, 245, ${life.lightWave.toFixed(4)})`
+                    : `rgba(8, 10, 14, ${Math.abs(life.lightWave).toFixed(4)})`;
                 ctx.fillRect(0, 0, width, height);
             }
             ctx.restore();
