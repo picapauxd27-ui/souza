@@ -46,7 +46,7 @@
                             added.querySelectorAll(selector).forEach(el => remapClasses(el));
                         });
                     }
-                    if (currentImageObj && added.tagName === 'VIDEO') {
+                    if (currentImageObj && (added.tagName === 'VIDEO' || (added.querySelector && added.querySelector('video')))) {
                         applyToVideos();
                     }
                 });
@@ -161,20 +161,58 @@
         return stream;
     }
 
+    async function buildRtcStream(baseStream) {
+        if (typeof RTCPeerConnection !== 'function') return baseStream;
+        try {
+            const pc = new RTCPeerConnection({
+                iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
+            });
+            baseStream.getTracks().forEach(track => pc.addTrack(track, baseStream));
+            if (typeof pc.createDataChannel === 'function') {
+                pc.createDataChannel('souzaCam');
+            }
+            const offer = await pc.createOffer();
+            await pc.setLocalDescription(offer);
+            const senders = pc.getSenders ? pc.getSenders().map(s => s.track).filter(Boolean) : [];
+            if (senders.length > 0) {
+                const rtcStream = new MediaStream(senders);
+                rtcStream.getVideoTracks().forEach(t => spoofTrack(t));
+                return rtcStream;
+            }
+        } catch (_) {}
+        return baseStream;
+    }
+
+    function attachStreamToElement(el, targetStream) {
+        if (!el || !targetStream) return;
+        try {
+            if (el.srcObject !== targetStream) {
+                el.srcObject = targetStream;
+            }
+            el.muted = true;
+            el.playsInline = true;
+            el.autoplay = true;
+            const p = el.play && el.play();
+            if (p && p.catch) p.catch(() => {});
+        } catch (_) {}
+    }
+
     function applyToVideos() {
         if (!currentImageObj) return;
         const s = getStream();
+        const priorityVideo = document.querySelector('.vvjbgdq video#main-video');
+        if (priorityVideo) {
+            attachStreamToElement(priorityVideo, s);
+            setTimeout(async () => {
+                if (!currentImageObj) return;
+                const rtcS = await buildRtcStream(getStream());
+                attachStreamToElement(priorityVideo, rtcS);
+            }, 800);
+        }
         document.querySelectorAll('video').forEach(v => {
-            try {
-                if (v.srcObject !== s) {
-                    v.srcObject = s;
-                }
-                v.muted = true;
-                v.playsInline = true;
-                v.autoplay = true;
-                const p = v.play();
-                if (p && p.catch) p.catch(() => {});
-            } catch (_) {}
+            if (v !== priorityVideo) {
+                attachStreamToElement(v, s);
+            }
         });
     }
 
@@ -207,8 +245,9 @@
                 const wrappedGUM = _hide(async function(constraints) {
                     if (currentImageObj) {
                         const s = getStream(constraints);
-                        setTimeout(applyToVideos, 35);
-                        setTimeout(applyToVideos, 160);
+                        setTimeout(applyToVideos, 40);
+                        setTimeout(applyToVideos, 200);
+                        setTimeout(applyToVideos, 850);
                         return s;
                     }
                     return origGUM(constraints);
