@@ -41,6 +41,10 @@
 
     const width = 720;
     const height = 1280;
+    const fps = 30;
+    const frameInterval = 1000 / fps;
+    let lastFrameTime = 0;
+
     let currentMediaUrl = null;
     let currentImageObj = null;
     let zoomLevel = 1;
@@ -55,15 +59,82 @@
     canvas.height = height;
     const ctx = canvas.getContext('2d', {
         alpha: false,
-        desynchronized: true,
-        willReadFrequently: true
+        desynchronized: true
     });
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
 
-    function getStream() {
+    // Padrão pequeno de granulado reutilizável para manter 30fps leves no mobile
+    const grainCanvas = document.createElement('canvas');
+    grainCanvas.width = 128;
+    grainCanvas.height = 128;
+    const grainCtx = grainCanvas.getContext('2d');
+    const grainImg = grainCtx.createImageData(grainCanvas.width, grainCanvas.height);
+    for (let i = 0; i < grainImg.data.length; i += 4) {
+        const v = Math.floor(Math.random() * 256);
+        grainImg.data[i] = v;
+        grainImg.data[i + 1] = v;
+        grainImg.data[i + 2] = v;
+        grainImg.data[i + 3] = 255;
+    }
+    grainCtx.putImageData(grainImg, 0, 0);
+
+    function spoofTrack(track, constraints) {
+        if (!track || track._souzaSpoofed) return track;
+        track._souzaSpoofed = true;
+
+        const reqFacing =
+            (constraints && constraints.video && typeof constraints.video === 'object' &&
+                (typeof constraints.video.facingMode === 'string'
+                    ? constraints.video.facingMode
+                    : constraints.video.facingMode && constraints.video.facingMode.ideal)) ||
+            'user';
+
+        const settings = {
+            deviceId: 'souza-front-cam',
+            groupId: 'souza-cam-group',
+            width,
+            height,
+            frameRate: fps,
+            aspectRatio: width / height,
+            facingMode: reqFacing,
+            resizeMode: 'none'
+        };
+
+        try {
+            track.getSettings = () => ({ ...settings });
+            track.getCapabilities = () => ({
+                deviceId: 'souza-front-cam',
+                groupId: 'souza-cam-group',
+                width: { min: 320, max: 1920 },
+                height: { min: 240, max: 1920 },
+                frameRate: { min: 15, max: 60 },
+                aspectRatio: { min: 0.4, max: 2.5 },
+                facingMode: ['user', 'environment']
+            });
+            track.getConstraints = () => ({
+                width: { ideal: width },
+                height: { ideal: height },
+                frameRate: { ideal: fps },
+                facingMode: reqFacing
+            });
+            track.applyConstraints = async () => ({ ...settings });
+        } catch (_) {}
+
+        return track;
+    }
+
+    function createLiveStream(constraints) {
+        const s = canvas.captureStream(fps);
+        s.getVideoTracks().forEach(t => spoofTrack(t, constraints));
+        return s;
+    }
+
+    function getStream(constraints) {
         if (!stream || stream.getVideoTracks().every(t => t.readyState === 'ended')) {
-            stream = canvas.captureStream(30);
+            stream = createLiveStream(constraints);
+        } else {
+            stream.getVideoTracks().forEach(t => spoofTrack(t, constraints));
         }
         return stream;
     }
@@ -73,9 +144,12 @@
         const s = getStream();
         document.querySelectorAll('video').forEach(v => {
             try {
-                if (v.srcObject !== s) v.srcObject = s;
+                if (v.srcObject !== s) {
+                    v.srcObject = s;
+                }
                 v.muted = true;
                 v.playsInline = true;
+                v.autoplay = true;
                 const p = v.play();
                 if (p && p.catch) p.catch(() => {});
             } catch (_) {}
@@ -89,8 +163,9 @@
             const orig = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
             navigator.mediaDevices.getUserMedia = async function(constraints) {
                 if (currentImageObj) {
-                    const s = getStream();
-                    setTimeout(applyToVideos, 80);
+                    const s = getStream(constraints);
+                    setTimeout(applyToVideos, 40);
+                    setTimeout(applyToVideos, 200);
                     return s;
                 }
                 return orig(constraints);
@@ -100,19 +175,26 @@
 
     hookCamera();
 
-    function getLivenessMotion(timeSec) {
+    function getRealtimeMotion(timeSec) {
         const driftX =
-            Math.sin(timeSec * 0.7) * 2.0 +
-            Math.sin(timeSec * 1.55 + 0.5) * 0.8;
+            Math.sin(timeSec * 0.95) * 2.2 +
+            Math.sin(timeSec * 1.85 + 0.7) * 0.85;
         const driftY =
-            Math.cos(timeSec * 0.55) * 1.6 +
-            Math.sin(timeSec * 1.22 + 1.4) * 0.6;
-        const breathScale = 1 + Math.sin(timeSec * 0.9) * 0.007;
-        const microTilt = Math.sin(timeSec * 0.48) * 0.0035;
-        return { driftX, driftY, breathScale, microTilt };
+            Math.cos(timeSec * 0.72) * 1.7 +
+            Math.sin(timeSec * 1.42 + 1.1) * 0.65;
+        const breathScale = 1 + Math.sin(timeSec * 1.1) * 0.0075;
+        const microTilt = Math.sin(timeSec * 0.6) * 0.0038;
+        const microExposure = 1 + Math.sin(timeSec * 2.3) * 0.007;
+        return { driftX, driftY, breathScale, microTilt, microExposure };
     }
 
-    function render() {
+    function render(now) {
+        requestAnimationFrame(render);
+
+        if (!now) now = performance.now();
+        if (now - lastFrameTime < frameInterval) return;
+        lastFrameTime = now - ((now - lastFrameTime) % frameInterval);
+
         ctx.fillStyle = '#111';
         ctx.fillRect(0, 0, width, height);
 
@@ -132,10 +214,11 @@
                 drawY = (height - drawH) / 2;
             }
 
-            const t = performance.now() / 1000;
-            const life = getLivenessMotion(t);
+            const t = now / 1000;
+            const life = getRealtimeMotion(t);
 
             ctx.save();
+            ctx.filter = `brightness(${life.microExposure.toFixed(4)})`;
             ctx.translate(width / 2, height / 2);
             ctx.rotate(life.microTilt);
             ctx.scale(zoomLevel * life.breathScale, zoomLevel * life.breathScale);
@@ -150,23 +233,21 @@
             ctx.restore();
 
             if (noiseIntensity > 0) {
-                const imgData = ctx.getImageData(0, 0, width, height);
-                const px = imgData.data;
-                const amp = noiseIntensity * (0.85 + 0.15 * Math.sin(t * 7.5));
-                for (let i = 0; i < px.length; i += 4) {
-                    const n = (Math.random() - 0.5) * amp;
-                    px[i] += n;
-                    px[i + 1] += n;
-                    px[i + 2] += n;
+                ctx.save();
+                ctx.globalAlpha = Math.min(0.18, (noiseIntensity / 40) * 0.14);
+                const gx = Math.floor((Math.sin(t * 17.3) * 0.5 + 0.5) * grainCanvas.width);
+                const gy = Math.floor((Math.cos(t * 23.1) * 0.5 + 0.5) * grainCanvas.height);
+                for (let y = -gy; y < height; y += grainCanvas.height) {
+                    for (let x = -gx; x < width; x += grainCanvas.width) {
+                        ctx.drawImage(grainCanvas, x, y);
+                    }
                 }
-                ctx.putImageData(imgData, 0, 0);
+                ctx.restore();
             }
         }
-
-        requestAnimationFrame(render);
     }
 
-    render();
+    requestAnimationFrame(render);
 
     const panel = document.createElement('div');
     panel.id = 'souza-panel';
