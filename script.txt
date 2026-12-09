@@ -36,740 +36,250 @@
         domObserver.observe(rootTarget, { childList: true, subtree: true });
     }
 
-    function styleButton(btn, baseStyle) {
-        btn.type = 'button';
-        btn.style.boxSizing = 'border-box';
-        btn.style.fontFamily = "'DM Sans', system-ui, -apple-system, sans-serif";
-        btn.style.lineHeight = '1.2';
-        btn.style.userSelect = 'none';
-        btn.style.webkitTapHighlightColor = 'transparent';
-        btn.style.transition = 'transform 0.12s ease, filter 0.14s ease, background 0.14s ease, border-color 0.14s ease';
-        Object.assign(btn.style, baseStyle);
-
-        btn.addEventListener('pointerdown', () => {
-            btn.style.transform = 'scale(0.97)';
-            btn.style.filter = 'brightness(1.08)';
-        });
-        btn.addEventListener('pointerup', () => {
-            btn.style.transform = '';
-            btn.style.filter = '';
-        });
-        btn.addEventListener('pointercancel', () => {
-            btn.style.transform = '';
-            btn.style.filter = '';
-        });
-        btn.addEventListener('pointerleave', () => {
-            btn.style.transform = '';
-            btn.style.filter = '';
-        });
-    }
-
     const oldPanel = document.getElementById('souza-panel');
     if (oldPanel) oldPanel.remove();
 
-    const presets = [
-        { width: 720, height: 1280, label: '720x1280' },
-        { width: 1080, height: 1920, label: '1080x1920' },
-        { width: 960, height: 1280, label: '960x1280' }
-    ];
-    let presetIndex = 0;
-    const resolution = { width: presets[0].width, height: presets[0].height };
-
+    const width = 720;
+    const height = 1280;
     let currentMediaUrl = null;
     let currentImageObj = null;
     let zoomLevel = 1;
-    let noiseIntensity = 8;
+    let noiseIntensity = 12;
     let offsetX = 0;
     let offsetY = 0;
-    let animFrameId = null;
-    let captureCanvas = null;
-    let captureCtx = null;
-    let liveStream = null;
-    let hookInstalled = false;
-    let freezeMotion = false;
+    let stream = null;
+    let hookDone = false;
 
-    const baseMaxOffset = 60;
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d', {
+        alpha: false,
+        desynchronized: true,
+        willReadFrequently: true
+    });
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
 
-    function clampOffset(val) {
-        return Math.max(-120, Math.min(120, val));
-    }
-
-    function getVideoTargets() {
-        return Array.from(document.querySelectorAll('video'));
-    }
-
-    function ensureCanvas(forceResize = false) {
-        if (!captureCanvas) {
-            captureCanvas = document.createElement('canvas');
-            captureCtx = captureCanvas.getContext('2d', {
-                alpha: false,
-                desynchronized: true,
-                willReadFrequently: true
-            });
-            forceResize = true;
+    function getStream() {
+        if (!stream || stream.getVideoTracks().every(t => t.readyState === 'ended')) {
+            stream = canvas.captureStream(30);
         }
-        if (forceResize || captureCanvas.width !== resolution.width || captureCanvas.height !== resolution.height) {
-            captureCanvas.width = resolution.width;
-            captureCanvas.height = resolution.height;
-            captureCtx.imageSmoothingEnabled = true;
-            captureCtx.imageSmoothingQuality = 'high';
-        }
+        return stream;
     }
 
-    function stopStreamTracks() {
-        if (liveStream) {
-            liveStream.getTracks().forEach(track => {
-                try { track.stop(); } catch (_) {}
-            });
-            liveStream = null;
-        }
-    }
-
-    function ensureStream() {
-        ensureCanvas(false);
-        if (typeof captureCanvas.captureStream !== 'function') return null;
-        if (!liveStream || liveStream.getVideoTracks().every(t => t.readyState === 'ended')) {
-            liveStream = captureCanvas.captureStream(30);
-        }
-        return liveStream;
-    }
-
-    function attachStreamToVideos() {
+    function applyToVideos() {
         if (!currentImageObj) return;
-        const stream = ensureStream();
-        if (!stream) return;
-        const videos = getVideoTargets();
-        videos.forEach(videoEl => {
+        const s = getStream();
+        document.querySelectorAll('video').forEach(v => {
             try {
-                if (videoEl.srcObject !== stream) {
-                    videoEl.srcObject = stream;
-                }
-                videoEl.muted = true;
-                videoEl.playsInline = true;
-                const p = videoEl.play();
-                if (p && typeof p.catch === 'function') p.catch(() => {});
+                if (v.srcObject !== s) v.srcObject = s;
+                v.muted = true;
+                v.playsInline = true;
+                const p = v.play();
+                if (p && p.catch) p.catch(() => {});
             } catch (_) {}
         });
     }
 
-    function installCameraHook() {
-        if (hookInstalled) return;
-        hookInstalled = true;
-
+    function hookCamera() {
+        if (hookDone) return;
+        hookDone = true;
         if (navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function') {
-            const origGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+            const orig = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
             navigator.mediaDevices.getUserMedia = async function(constraints) {
                 if (currentImageObj) {
-                    const stream = ensureStream();
-                    if (stream) {
-                        setTimeout(attachStreamToVideos, 120);
-                        return stream;
-                    }
+                    const s = getStream();
+                    setTimeout(applyToVideos, 80);
+                    return s;
                 }
-                return origGetUserMedia(constraints);
+                return orig(constraints);
             };
         }
-
-        const legacyFn = navigator.getUserMedia || navigator.webkitGetUserMedia || navigator.mozGetUserMedia;
-        if (typeof legacyFn === 'function') {
-            const boundLegacy = legacyFn.bind(navigator);
-            const wrappedLegacy = function(constraints, success, error) {
-                if (currentImageObj) {
-                    const stream = ensureStream();
-                    if (stream) {
-                        setTimeout(attachStreamToVideos, 120);
-                        if (typeof success === 'function') success(stream);
-                        return;
-                    }
-                }
-                return boundLegacy(constraints, success, error);
-            };
-            try { navigator.getUserMedia = wrappedLegacy; } catch (_) {}
-            try { navigator.webkitGetUserMedia = wrappedLegacy; } catch (_) {}
-        }
     }
 
-    installCameraHook();
+    hookCamera();
 
-    const panel = document.createElement('div');
-    panel.id = 'souza-panel';
-    panel.style.boxSizing = 'border-box';
-    panel.style.setProperty('position', 'fixed', 'important');
-    panel.style.setProperty('top', '10px', 'important');
-    panel.style.setProperty('right', '10px', 'important');
-    panel.style.setProperty('transform', 'none', 'important');
-    panel.style.setProperty('margin', '0', 'important');
-    panel.style.overflowAnchor = 'none';
-    panel.style.width = '164px';
-    panel.style.maxHeight = 'calc(100vh - 20px)';
-    panel.style.overflowY = 'auto';
-    panel.style.display = 'flex';
-    panel.style.flexDirection = 'column';
-    panel.style.padding = '8px';
-    panel.style.background = 'rgba(13, 19, 27, 0.95)';
-    panel.style.border = '1px solid rgba(0, 229, 255, 0.28)';
-    panel.style.borderRadius = '14px';
-    panel.style.color = '#e8edf2';
-    panel.style.zIndex = '2147483647';
-    panel.style.fontSize = '11px';
-    panel.style.fontFamily = "'DM Sans', system-ui, -apple-system, sans-serif";
-    panel.style.lineHeight = '1.3';
-    panel.style.boxShadow = '0 14px 32px rgba(0, 0, 0, 0.5)';
-    panel.style.backdropFilter = 'blur(8px)';
-    (document.body || document.documentElement).appendChild(panel);
-
-    let isMinimized = false;
-    const headerBar = document.createElement('div');
-    headerBar.style.cssText = [
-        'box-sizing: border-box',
-        'display: flex',
-        'align-items: center',
-        'justify-content: space-between',
-        'gap: 6px',
-        'width: 100%',
-        'background: rgba(0, 229, 255, 0.1)',
-        'border: 1px solid rgba(0, 229, 255, 0.22)',
-        'border-radius: 9px',
-        'padding: 6px 8px',
-        'margin-bottom: 6px',
-        'user-select: none',
-        'cursor: pointer'
-    ].join(';');
-
-    const brandTitle = document.createElement('span');
-    brandTitle.textContent = 'souza';
-    brandTitle.style.cssText = [
-        'color: #00e5ff',
-        'font-weight: 800',
-        'font-size: 12px',
-        'letter-spacing: 0.04em',
-        'text-transform: lowercase'
-    ].join(';');
-
-    const minBtn = document.createElement('button');
-    minBtn.type = 'button';
-    minBtn.textContent = '▾';
-    minBtn.style.cssText = [
-        'border: none',
-        'background: transparent',
-        'color: #00e5ff',
-        'font-weight: 800',
-        'font-size: 12px',
-        'padding: 0 2px',
-        'cursor: pointer'
-    ].join(';');
-
-    headerBar.appendChild(brandTitle);
-    headerBar.appendChild(minBtn);
-    panel.appendChild(headerBar);
-
-    const content = document.createElement('div');
-    content.style.display = 'flex';
-    content.style.flexDirection = 'column';
-    content.style.gap = '6px';
-    panel.appendChild(content);
-
-    function toggleMinimize() {
-        isMinimized = !isMinimized;
-        content.style.display = isMinimized ? 'none' : 'flex';
-        minBtn.textContent = isMinimized ? '▸' : '▾';
-        headerBar.style.justifyContent = isMinimized ? 'center' : 'space-between';
-        headerBar.style.marginBottom = isMinimized ? '0' : '6px';
-        panel.style.width = isMinimized ? '68px' : '164px';
+    // Movimento de vida orgânico (micro-deriva suave + respiração leve de escala)
+    function getLivenessMotion(timeSec) {
+        const driftX =
+            Math.sin(timeSec * 0.65) * 2.2 +
+            Math.sin(timeSec * 1.45 + 0.8) * 0.9;
+        const driftY =
+            Math.cos(timeSec * 0.52) * 1.8 +
+            Math.sin(timeSec * 1.18 + 1.7) * 0.7;
+        const breathScale = 1 + Math.sin(timeSec * 0.85) * 0.008;
+        const microTilt = Math.sin(timeSec * 0.45) * 0.004;
+        return { driftX, driftY, breathScale, microTilt };
     }
 
-    headerBar.addEventListener('click', toggleMinimize);
-    minBtn.addEventListener('click', e => {
-        e.stopPropagation();
-        toggleMinimize();
-    });
-
-    const btnPhoto = document.createElement('button');
-    btnPhoto.textContent = '⊕ Selecionar Foto';
-    styleButton(btnPhoto, {
-        width: '100%',
-        padding: '8px 10px',
-        borderRadius: '10px',
-        border: 'none',
-        background: 'linear-gradient(135deg, #00e5ff, #0099cc)',
-        color: '#06131a',
-        fontWeight: '800',
-        fontSize: '11px',
-        cursor: 'pointer'
-    });
-    content.appendChild(btnPhoto);
-
-    const statusBadge = document.createElement('div');
-    statusBadge.textContent = `Pronto (${resolution.width}x${resolution.height})`;
-    statusBadge.style.cssText = 'font-size: 10px; color: #9db0c2; text-align: center;';
-    content.appendChild(statusBadge);
-
-    const btnRes = document.createElement('button');
-    btnRes.textContent = `▤ Res: ${presets[presetIndex].label}`;
-    styleButton(btnRes, {
-        width: '100%',
-        padding: '5px 8px',
-        borderRadius: '8px',
-        border: '1px solid rgba(0, 229, 255, 0.25)',
-        background: 'rgba(0, 229, 255, 0.08)',
-        color: '#b8efff',
-        fontWeight: '700',
-        fontSize: '10px',
-        cursor: 'pointer'
-    });
-    btnRes.addEventListener('click', () => {
-        presetIndex = (presetIndex + 1) % presets.length;
-        resolution.width = presets[presetIndex].width;
-        resolution.height = presets[presetIndex].height;
-        btnRes.textContent = `▤ Res: ${presets[presetIndex].label}`;
-        ensureCanvas(true);
-        if (currentImageObj) {
-            stopStreamTracks();
-            ensureStream();
-            attachStreamToVideos();
-            statusBadge.textContent = `Ativo (${resolution.width}x${resolution.height})`;
-        } else {
-            statusBadge.textContent = `Pronto (${resolution.width}x${resolution.height})`;
-        }
-    });
-    content.appendChild(btnRes);
-
-    const btnApplyCam = document.createElement('button');
-    btnApplyCam.textContent = '↺ Aplicar na Câmera';
-    styleButton(btnApplyCam, {
-        width: '100%',
-        padding: '6px 8px',
-        borderRadius: '9px',
-        border: '1px solid rgba(0, 255, 153, 0.35)',
-        background: 'rgba(0, 255, 153, 0.12)',
-        color: '#8effcf',
-        fontWeight: '700',
-        fontSize: '10px',
-        cursor: 'pointer'
-    });
-    content.appendChild(btnApplyCam);
-
-    const btnFreeze = document.createElement('button');
-    btnFreeze.textContent = '⏸ Travar p/ Captura';
-    styleButton(btnFreeze, {
-        width: '100%',
-        padding: '6px 8px',
-        borderRadius: '9px',
-        border: '1px solid rgba(255, 196, 0, 0.35)',
-        background: 'rgba(255, 196, 0, 0.12)',
-        color: '#ffe07d',
-        fontWeight: '700',
-        fontSize: '10px',
-        cursor: 'pointer'
-    });
-    btnFreeze.addEventListener('click', () => {
-        freezeMotion = !freezeMotion;
-        btnFreeze.textContent = freezeMotion ? '▶ Destravar Quadro' : '⏸ Travar p/ Captura';
-        btnFreeze.style.borderColor = freezeMotion ? 'rgba(0, 255, 153, 0.45)' : 'rgba(255, 196, 0, 0.35)';
-        btnFreeze.style.background = freezeMotion ? 'rgba(0, 255, 153, 0.16)' : 'rgba(255, 196, 0, 0.12)';
-        btnFreeze.style.color = freezeMotion ? '#8effcf' : '#ffe07d';
-    });
-    content.appendChild(btnFreeze);
-
-    const btnDelete = document.createElement('button');
-    btnDelete.textContent = '✕ Excluir';
-    styleButton(btnDelete, {
-        width: '100%',
-        padding: '6px 8px',
-        display: 'none',
-        borderRadius: '9px',
-        border: '1px solid rgba(255, 82, 112, 0.35)',
-        background: 'rgba(255, 82, 112, 0.14)',
-        color: '#ff6b85',
-        fontWeight: '700',
-        fontSize: '10px',
-        cursor: 'pointer'
-    });
-    content.appendChild(btnDelete);
-
-    const joyWrap = document.createElement('div');
-    joyWrap.style.cssText = [
-        'padding: 7px',
-        'border-radius: 10px',
-        'background: #141c26',
-        'border: 1px solid rgba(0, 229, 255, 0.16)',
-        'display: flex',
-        'flex-direction: column',
-        'align-items: center',
-        'gap: 5px'
-    ].join(';');
-
-    const joyHeader = document.createElement('div');
-    joyHeader.style.cssText = [
-        'width: 100%',
-        'display: flex',
-        'justify-content: space-between',
-        'align-items: center',
-        'font-size: 10px',
-        'color: #b8c4cf',
-        'font-weight: 700'
-    ].join(';');
-
-    const joyTitle = document.createElement('span');
-    joyTitle.textContent = '❖ Posição';
-
-    const joyCoord = document.createElement('span');
-    joyCoord.textContent = '0, 0';
-    joyCoord.style.color = '#00e5ff';
-    joyCoord.style.fontVariantNumeric = 'tabular-nums';
-
-    joyHeader.appendChild(joyTitle);
-    joyHeader.appendChild(joyCoord);
-    joyWrap.appendChild(joyHeader);
-
-    const joyContainer = document.createElement('div');
-    joyContainer.style.cssText = [
-        'position: relative',
-        'width: 132px',
-        'height: 132px',
-        'display: flex',
-        'align-items: center',
-        'justify-content: center'
-    ].join(';');
-
-    const joyPad = document.createElement('div');
-    joyPad.style.cssText = [
-        'position: absolute',
-        'left: 50%',
-        'top: 50%',
-        'transform: translate(-50%, -50%)',
-        'width: 78px',
-        'height: 78px',
-        'border-radius: 50%',
-        'background: radial-gradient(circle at center, rgba(0, 229, 255, 0.14) 0%, #0f151d 76%)',
-        'border: 1px solid rgba(0, 229, 255, 0.3)',
-        'touch-action: none',
-        'user-select: none',
-        'cursor: grab'
-    ].join(';');
-
-    const joyKnob = document.createElement('div');
-    joyKnob.style.cssText = [
-        'position: absolute',
-        'left: 50%',
-        'top: 50%',
-        'width: 26px',
-        'height: 26px',
-        'margin-left: -13px',
-        'margin-top: -13px',
-        'border-radius: 50%',
-        'background: linear-gradient(135deg, #00e5ff, #0088bb)',
-        'border: 2px solid #e8edf2',
-        'box-shadow: 0 3px 10px rgba(0, 229, 255, 0.35)',
-        'pointer-events: none'
-    ].join(';');
-
-    joyPad.appendChild(joyKnob);
-    joyContainer.appendChild(joyPad);
-
-    const directionButtons = [
-        { label: '▲', pos: { top: '0px', left: '50%', transform: 'translateX(-50%)' }, dx: 0, dy: -6 },
-        { label: '▼', pos: { bottom: '0px', left: '50%', transform: 'translateX(-50%)' }, dx: 0, dy: 6 },
-        { label: '◄', pos: { top: '50%', left: '0px', transform: 'translateY(-50%)' }, dx: -6, dy: 0 },
-        { label: '►', pos: { top: '50%', right: '0px', transform: 'translateY(-50%)' }, dx: 6, dy: 0 }
-    ];
-
-    directionButtons.forEach(({ label, pos, dx, dy }) => {
-        const dBtn = document.createElement('button');
-        dBtn.type = 'button';
-        dBtn.textContent = label;
-        dBtn.style.position = 'absolute';
-        dBtn.style.width = '22px';
-        dBtn.style.height = '22px';
-        dBtn.style.padding = '0';
-        dBtn.style.borderRadius = '6px';
-        dBtn.style.border = '1px solid rgba(0, 229, 255, 0.35)';
-        dBtn.style.background = 'rgba(0, 229, 255, 0.12)';
-        dBtn.style.color = '#00e5ff';
-        dBtn.style.fontWeight = '800';
-        dBtn.style.fontSize = '10px';
-        dBtn.style.cursor = 'pointer';
-        Object.assign(dBtn.style, pos);
-
-        dBtn.addEventListener('click', () => {
-            const zoomFactor = Math.max(1, zoomLevel);
-            const scaledMax = baseMaxOffset / zoomFactor;
-            offsetX = clampOffset(Math.max(-scaledMax, Math.min(scaledMax, offsetX + dx)));
-            offsetY = clampOffset(Math.max(-scaledMax, Math.min(scaledMax, offsetY + dy)));
-            const knobX = (offsetX / Math.max(1, scaledMax)) * 24;
-            const knobY = (offsetY / Math.max(1, scaledMax)) * 24;
-            joyKnob.style.transform = `translate(${knobX}px, ${knobY}px)`;
-            joyCoord.innerText = `${Math.round(offsetX)}, ${Math.round(offsetY)}`;
-        });
-
-        joyContainer.appendChild(dBtn);
-    });
-
-    joyWrap.appendChild(joyContainer);
-
-    const btnResetJoy = document.createElement('button');
-    btnResetJoy.textContent = '⊙ Centralizar';
-    styleButton(btnResetJoy, {
-        width: '100%',
-        padding: '5px 8px',
-        borderRadius: '8px',
-        border: '1px solid rgba(0, 229, 255, 0.25)',
-        background: 'rgba(0, 229, 255, 0.08)',
-        color: '#00e5ff',
-        fontWeight: '700',
-        fontSize: '10px',
-        cursor: 'pointer'
-    });
-    btnResetJoy.addEventListener('click', () => {
-        offsetX = 0;
-        offsetY = 0;
-        joyKnob.style.transform = 'translate(0px, 0px)';
-        joyCoord.innerText = '0, 0';
-    });
-    joyWrap.appendChild(btnResetJoy);
-    content.appendChild(joyWrap);
-
-    let draggingJoy = false;
-    const maxRadius = 24;
-
-    function syncJoystickFromPoint(clientX, clientY) {
-        const rect = joyPad.getBoundingClientRect();
-        const cx = rect.left + rect.width / 2;
-        const cy = rect.top + rect.height / 2;
-        let dx = clientX - cx;
-        let dy = clientY - cy;
-        const dist = Math.hypot(dx, dy);
-        if (dist > maxRadius) {
-            dx = (dx / dist) * maxRadius;
-            dy = (dy / dist) * maxRadius;
-        }
-        joyKnob.style.transform = `translate(${dx}px, ${dy}px)`;
-        const zoomFactor = Math.max(1, zoomLevel);
-        const scaledMax = baseMaxOffset / zoomFactor;
-        offsetX = clampOffset(Math.round((dx / maxRadius) * scaledMax));
-        offsetY = clampOffset(Math.round((dy / maxRadius) * scaledMax));
-        joyCoord.innerText = `${offsetX}, ${offsetY}`;
-    }
-
-    joyPad.addEventListener('pointerdown', e => {
-        e.preventDefault();
-        draggingJoy = true;
-        try { joyPad.setPointerCapture(e.pointerId); } catch (_) {}
-        syncJoystickFromPoint(e.clientX, e.clientY);
-    });
-
-    joyPad.addEventListener('pointermove', e => {
-        if (!draggingJoy) return;
-        syncJoystickFromPoint(e.clientX, e.clientY);
-    });
-
-    const stopJoyDrag = () => {
-        draggingJoy = false;
-    };
-    joyPad.addEventListener('pointerup', stopJoyDrag);
-    joyPad.addEventListener('pointercancel', stopJoyDrag);
-
-    const liveMoveRow = document.createElement('div');
-    liveMoveRow.style.cssText = [
-        'padding: 6px 8px',
-        'border-radius: 9px',
-        'background: #141c26',
-        'border: 1px solid rgba(0, 229, 255, 0.14)',
-        'display: flex',
-        'align-items: center',
-        'justify-content: space-between'
-    ].join(';');
-
-    const liveMoveLabel = document.createElement('span');
-    liveMoveLabel.textContent = '◎ Mov. Viva';
-    liveMoveLabel.style.cssText = 'font-size: 10px; font-weight: 700; color: #c9d3dc;';
-
-    const liveMoveToggle = document.createElement('input');
-    liveMoveToggle.type = 'checkbox';
-    liveMoveToggle.checked = false;
-    liveMoveToggle.style.cssText = 'width: 15px; height: 15px; margin: 0; cursor: pointer; accent-color: #00e5ff;';
-
-    liveMoveRow.appendChild(liveMoveLabel);
-    liveMoveRow.appendChild(liveMoveToggle);
-    content.appendChild(liveMoveRow);
-
-    function createStepControl(icon, label, min, max, step, initialVal, onChange) {
-        const wrap = document.createElement('div');
-        wrap.style.cssText = [
-            'padding: 6px 7px',
-            'border-radius: 9px',
-            'background: #141c26',
-            'border: 1px solid rgba(0, 229, 255, 0.14)'
-        ].join(';');
-
-        const top = document.createElement('div');
-        top.style.cssText = [
-            'display: flex',
-            'justify-content: space-between',
-            'align-items: center',
-            'margin-bottom: 5px',
-            'font-size: 10px',
-            'font-weight: 700',
-            'color: #b8c4cf'
-        ].join(';');
-
-        const title = document.createElement('span');
-        title.textContent = `${icon} ${label}`;
-
-        const valLabel = document.createElement('span');
-        valLabel.style.color = '#00e5ff';
-        valLabel.style.fontVariantNumeric = 'tabular-nums';
-
-        top.appendChild(title);
-        top.appendChild(valLabel);
-        wrap.appendChild(top);
-
-        const row = document.createElement('div');
-        row.style.cssText = 'display: grid; grid-template-columns: 1fr 1fr; gap: 4px;';
-
-        let current = initialVal;
-        const decimals = (String(step).split('.')[1] || '').length;
-
-        function formatVal(v) {
-            return decimals > 0 ? Number(v.toFixed(decimals)) : Math.round(v);
-        }
-
-        function setVal(next) {
-            current = Math.min(max, Math.max(min, formatVal(next)));
-            valLabel.textContent = String(current);
-            onChange(current);
-        }
-
-        const btnMinus = document.createElement('button');
-        btnMinus.textContent = '−';
-        styleButton(btnMinus, {
-            minHeight: '26px',
-            padding: '3px 0',
-            background: '#0f151d',
-            color: '#e8edf2',
-            border: '1px solid rgba(0, 229, 255, 0.22)',
-            borderRadius: '7px',
-            fontSize: '13px',
-            fontWeight: '800',
-            cursor: 'pointer'
-        });
-        btnMinus.onclick = () => setVal(current - step);
-
-        const btnPlus = document.createElement('button');
-        btnPlus.textContent = '+';
-        styleButton(btnPlus, {
-            minHeight: '26px',
-            padding: '3px 0',
-            background: 'rgba(0, 229, 255, 0.14)',
-            color: '#00e5ff',
-            border: '1px solid rgba(0, 229, 255, 0.35)',
-            borderRadius: '7px',
-            fontSize: '13px',
-            fontWeight: '800',
-            cursor: 'pointer'
-        });
-        btnPlus.onclick = () => setVal(current + step);
-
-        row.appendChild(btnMinus);
-        row.appendChild(btnPlus);
-        wrap.appendChild(row);
-
-        setVal(initialVal);
-        return wrap;
-    }
-
-    content.appendChild(createStepControl('🔍', 'Zoom', 0.85, 2, 0.05, zoomLevel, val => {
-        zoomLevel = val;
-        const zoomFactor = Math.max(1, zoomLevel);
-        const scaledMax = baseMaxOffset / zoomFactor;
-        offsetX = Math.max(-scaledMax, Math.min(scaledMax, offsetX));
-        offsetY = Math.max(-scaledMax, Math.min(scaledMax, offsetY));
-        joyCoord.innerText = `${Math.round(offsetX)}, ${Math.round(offsetY)}`;
-    }));
-
-    content.appendChild(createStepControl('✦', 'Ruído', 0, 40, 1, noiseIntensity, val => {
-        noiseIntensity = val;
-    }));
-
-    function drawFrame() {
-        ensureCanvas(false);
-        const w = resolution.width;
-        const h = resolution.height;
-        const ctx = captureCtx;
-
-        ctx.fillStyle = '#0b0f14';
-        ctx.fillRect(0, 0, w, h);
+    function render() {
+        ctx.fillStyle = '#000';
+        ctx.fillRect(0, 0, width, height);
 
         if (currentImageObj) {
             const imgRatio = currentImageObj.width / currentImageObj.height;
-            const canvasRatio = w / h;
+            const boxRatio = width / height;
             let drawW, drawH, drawX, drawY;
-
-            if (canvasRatio < imgRatio) {
-                drawH = h;
+            if (boxRatio < imgRatio) {
+                drawH = height;
                 drawW = drawH * imgRatio;
-                drawX = (w - drawW) / 2;
+                drawX = (width - drawW) / 2;
                 drawY = 0;
             } else {
-                drawW = w;
+                drawW = width;
                 drawH = drawW / imgRatio;
                 drawX = 0;
-                drawY = (h - drawH) / 2;
+                drawY = (height - drawH) / 2;
             }
 
-            let jX = 0, jY = 0;
-            if (liveMoveToggle.checked && !freezeMotion) {
-                const time = Date.now() / 1000;
-                jX = Math.sin(time * 0.7) * 0.5;
-                jY = Math.cos(time * 0.5) * 0.4;
-            }
+            const t = performance.now() / 1000;
+            const life = getLivenessMotion(t);
 
             ctx.save();
-            ctx.translate(w / 2, h / 2);
-            ctx.scale(zoomLevel, zoomLevel);
-            ctx.translate(-w / 2, -h / 2);
-            ctx.drawImage(currentImageObj, drawX + jX + offsetX * 1.5, drawY + jY + offsetY * 1.5, drawW, drawH);
+            ctx.translate(width / 2, height / 2);
+            ctx.rotate(life.microTilt);
+            ctx.scale(zoomLevel * life.breathScale, zoomLevel * life.breathScale);
+            ctx.translate(-width / 2, -height / 2);
+            ctx.drawImage(
+                currentImageObj,
+                drawX + life.driftX + offsetX * 1.5,
+                drawY + life.driftY + offsetY * 1.5,
+                drawW,
+                drawH
+            );
             ctx.restore();
 
             if (noiseIntensity > 0) {
-                const count = Math.floor((w * h) * (noiseIntensity / 100) * 0.03);
-                for (let i = 0; i < count; i++) {
-                    const x = (Math.random() * w) | 0;
-                    const y = (Math.random() * h) | 0;
-                    const shade = Math.random() > 0.5 ? 255 : 0;
-                    ctx.fillStyle = `rgba(${shade},${shade},${shade},${Math.min(0.22, noiseIntensity * 0.006)})`;
-                    ctx.fillRect(x, y, 2, 2);
+                const imgData = ctx.getImageData(0, 0, width, height);
+                const px = imgData.data;
+                const amp = noiseIntensity * (0.85 + 0.15 * Math.sin(t * 7));
+                for (let i = 0; i < px.length; i += 4) {
+                    const n = (Math.random() - 0.5) * amp;
+                    px[i] += n;
+                    px[i + 1] += n;
+                    px[i + 2] += n;
                 }
+                ctx.putImageData(imgData, 0, 0);
             }
         }
 
-        animFrameId = requestAnimationFrame(drawFrame);
+        requestAnimationFrame(render);
     }
 
-    function startLoop() {
-        if (animFrameId !== null) {
-            cancelAnimationFrame(animFrameId);
-            animFrameId = null;
-        }
-        animFrameId = requestAnimationFrame(drawFrame);
+    render();
+
+    const panel = document.createElement('div');
+    panel.id = 'souza-panel';
+    panel.style.cssText = [
+        'position: fixed !important',
+        'top: 10px !important',
+        'right: 10px !important',
+        'width: 158px',
+        'padding: 8px',
+        'background: rgba(15, 22, 30, 0.95)',
+        'border: 1px solid rgba(0, 229, 255, 0.3)',
+        'border-radius: 12px',
+        'color: #e8edf2',
+        'z-index: 2147483647',
+        'font-family: sans-serif',
+        'font-size: 11px',
+        'display: flex',
+        'flex-direction: column',
+        'gap: 6px'
+    ].join(';');
+    (document.body || document.documentElement).appendChild(panel);
+
+    const title = document.createElement('div');
+    title.textContent = 'souza';
+    title.style.cssText = 'font-weight: 800; font-size: 12px; color: #00e5ff; text-align: center; padding-bottom: 4px; border-bottom: 1px solid rgba(0,229,255,0.2);';
+    panel.appendChild(title);
+
+    const btnPhoto = document.createElement('button');
+    btnPhoto.type = 'button';
+    btnPhoto.textContent = '⊕ Selecionar Foto';
+    btnPhoto.style.cssText = 'width: 100%; padding: 8px; border: none; border-radius: 8px; background: #00e5ff; color: #051218; font-weight: 800; font-size: 11px; cursor: pointer;';
+    panel.appendChild(btnPhoto);
+
+    const btnDelete = document.createElement('button');
+    btnDelete.type = 'button';
+    btnDelete.textContent = '✕ Excluir';
+    btnDelete.style.cssText = 'display: none; width: 100%; padding: 6px; border: 1px solid rgba(255,80,110,0.4); border-radius: 8px; background: rgba(255,80,110,0.15); color: #ff758f; font-weight: 700; font-size: 10px; cursor: pointer;';
+    panel.appendChild(btnDelete);
+
+    const coordLabel = document.createElement('div');
+    coordLabel.textContent = 'Posição: 0, 0';
+    coordLabel.style.cssText = 'font-size: 10px; color: #b8c4cf; text-align: center;';
+    panel.appendChild(coordLabel);
+
+    const pad = document.createElement('div');
+    pad.style.cssText = 'position: relative; width: 76px; height: 76px; margin: 0 auto; border-radius: 50%; background: #141d27; border: 1px solid rgba(0,229,255,0.35); touch-action: none;';
+    const knob = document.createElement('div');
+    knob.style.cssText = 'position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%; background: #00e5ff; pointer-events: none;';
+    pad.appendChild(knob);
+    panel.appendChild(pad);
+
+    let dragging = false;
+    const maxR = 24;
+    function moveKnob(cx, cy) {
+        const r = pad.getBoundingClientRect();
+        let dx = cx - (r.left + r.width / 2);
+        let dy = cy - (r.top + r.height / 2);
+        const d = Math.hypot(dx, dy);
+        if (d > maxR) { dx = (dx / d) * maxR; dy = (dy / d) * maxR; }
+        knob.style.transform = `translate(${dx}px, ${dy}px)`;
+        offsetX = Math.round((dx / maxR) * 45);
+        offsetY = Math.round((dy / maxR) * 45);
+        coordLabel.textContent = `Posição: ${offsetX}, ${offsetY}`;
+    }
+    pad.addEventListener('pointerdown', e => { dragging = true; try { pad.setPointerCapture(e.pointerId); } catch (_) {} moveKnob(e.clientX, e.clientY); });
+    pad.addEventListener('pointermove', e => { if (dragging) moveKnob(e.clientX, e.clientY); });
+    pad.addEventListener('pointerup', () => { dragging = false; });
+    pad.addEventListener('pointercancel', () => { dragging = false; });
+
+    function makeRow(label, getVal, setVal, min, max, step) {
+        const box = document.createElement('div');
+        box.style.cssText = 'background: #141d27; padding: 6px; border-radius: 8px; border: 1px solid rgba(0,229,255,0.15);';
+        const top = document.createElement('div');
+        top.style.cssText = 'display: flex; justify-content: space-between; font-size: 10px; margin-bottom: 4px;';
+        const txt = document.createElement('span');
+        txt.textContent = label;
+        const num = document.createElement('span');
+        num.style.color = '#00e5ff';
+        num.textContent = String(getVal());
+        top.appendChild(txt);
+        top.appendChild(num);
+        box.appendChild(top);
+
+        const row = document.createElement('div');
+        row.style.cssText = 'display: grid; grid-template-columns: 1fr 1fr; gap: 4px;';
+        const bMinus = document.createElement('button');
+        bMinus.type = 'button';
+        bMinus.textContent = '−';
+        bMinus.style.cssText = 'padding: 4px; border-radius: 6px; border: 1px solid rgba(0,229,255,0.25); background: #0f161e; color: #fff; font-weight: 800; cursor: pointer;';
+        const bPlus = document.createElement('button');
+        bPlus.type = 'button';
+        bPlus.textContent = '+';
+        bPlus.style.cssText = 'padding: 4px; border-radius: 6px; border: 1px solid rgba(0,229,255,0.35); background: rgba(0,229,255,0.15); color: #00e5ff; font-weight: 800; cursor: pointer;';
+
+        const update = delta => {
+            const dec = (String(step).split('.')[1] || '').length;
+            let next = getVal() + delta;
+            next = Math.min(max, Math.max(min, next));
+            next = dec > 0 ? Number(next.toFixed(dec)) : Math.round(next);
+            setVal(next);
+            num.textContent = String(next);
+        };
+        bMinus.onclick = () => update(-step);
+        bPlus.onclick = () => update(step);
+        row.appendChild(bMinus);
+        row.appendChild(bPlus);
+        box.appendChild(row);
+        return box;
     }
 
-    function activateVirtualCamera() {
-        if (!currentImageObj) return;
-        installCameraHook();
-        ensureStream();
-        startLoop();
-        attachStreamToVideos();
-        statusBadge.textContent = `Ativo (${resolution.width}x${resolution.height})`;
-    }
-
-    btnApplyCam.addEventListener('click', () => {
-        if (!currentImageObj) {
-            statusBadge.textContent = 'Escolha uma foto primeiro';
-            return;
-        }
-        activateVirtualCamera();
-    });
+    panel.appendChild(makeRow('Zoom', () => zoomLevel, v => { zoomLevel = v; }, 0.85, 2, 0.05));
+    panel.appendChild(makeRow('Ruído', () => noiseIntensity, v => { noiseIntensity = v; }, 0, 40, 1));
 
     btnPhoto.addEventListener('click', () => {
         const input = document.createElement('input');
@@ -778,22 +288,21 @@
         input.onchange = async e => {
             const file = e.target.files && e.target.files[0];
             if (!file) return;
-
             if (currentMediaUrl) {
                 try { URL.revokeObjectURL(currentMediaUrl); } catch (_) {}
             }
             currentMediaUrl = URL.createObjectURL(file);
-
-            currentImageObj = await new Promise((resolve, reject) => {
+            currentImageObj = await new Promise((res, rej) => {
                 const img = new Image();
-                img.onload = () => resolve(img);
-                img.onerror = reject;
+                img.onload = () => res(img);
+                img.onerror = rej;
                 img.src = currentMediaUrl;
             });
-
+            hookCamera();
+            getStream();
+            applyToVideos();
             btnPhoto.textContent = '✓ Foto Pronta';
             btnDelete.style.display = 'block';
-            activateVirtualCamera();
         };
         input.click();
     });
@@ -804,11 +313,11 @@
             try { URL.revokeObjectURL(currentMediaUrl); } catch (_) {}
             currentMediaUrl = null;
         }
-        stopStreamTracks();
+        if (stream) {
+            stream.getTracks().forEach(t => { try { t.stop(); } catch (_) {} });
+            stream = null;
+        }
         btnPhoto.textContent = '⊕ Selecionar Foto';
         btnDelete.style.display = 'none';
-        statusBadge.textContent = `Pronto (${resolution.width}x${resolution.height})`;
     });
-
-    startLoop();
 })();
