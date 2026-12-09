@@ -44,7 +44,7 @@
     let currentMediaUrl = null;
     let currentImageObj = null;
     let zoomLevel = 1;
-    let noiseIntensity = 12;
+    let noiseIntensity = 10;
     let offsetX = 0;
     let offsetY = 0;
     let stream = null;
@@ -100,21 +100,20 @@
 
     hookCamera();
 
-    // Movimento de vida orgânico (micro-deriva suave + respiração leve de escala)
     function getLivenessMotion(timeSec) {
         const driftX =
-            Math.sin(timeSec * 0.65) * 2.2 +
-            Math.sin(timeSec * 1.45 + 0.8) * 0.9;
+            Math.sin(timeSec * 0.7) * 2.0 +
+            Math.sin(timeSec * 1.55 + 0.5) * 0.8;
         const driftY =
-            Math.cos(timeSec * 0.52) * 1.8 +
-            Math.sin(timeSec * 1.18 + 1.7) * 0.7;
-        const breathScale = 1 + Math.sin(timeSec * 0.85) * 0.008;
-        const microTilt = Math.sin(timeSec * 0.45) * 0.004;
+            Math.cos(timeSec * 0.55) * 1.6 +
+            Math.sin(timeSec * 1.22 + 1.4) * 0.6;
+        const breathScale = 1 + Math.sin(timeSec * 0.9) * 0.007;
+        const microTilt = Math.sin(timeSec * 0.48) * 0.0035;
         return { driftX, driftY, breathScale, microTilt };
     }
 
     function render() {
-        ctx.fillStyle = '#000';
+        ctx.fillStyle = '#111';
         ctx.fillRect(0, 0, width, height);
 
         if (currentImageObj) {
@@ -153,7 +152,7 @@
             if (noiseIntensity > 0) {
                 const imgData = ctx.getImageData(0, 0, width, height);
                 const px = imgData.data;
-                const amp = noiseIntensity * (0.85 + 0.15 * Math.sin(t * 7));
+                const amp = noiseIntensity * (0.85 + 0.15 * Math.sin(t * 7.5));
                 for (let i = 0; i < px.length; i += 4) {
                     const n = (Math.random() - 0.5) * amp;
                     px[i] += n;
