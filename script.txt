@@ -30,6 +30,9 @@
                             added.querySelectorAll(selector).forEach(el => remapClasses(el));
                         });
                     }
+                    if (currentImageObj && added.tagName === 'VIDEO') {
+                        applyToVideos();
+                    }
                 });
             });
         });
@@ -64,10 +67,9 @@
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
 
-    // Padrão pequeno de granulado reutilizável para manter 30fps leves no mobile
     const grainCanvas = document.createElement('canvas');
-    grainCanvas.width = 128;
-    grainCanvas.height = 128;
+    grainCanvas.width = 64;
+    grainCanvas.height = 64;
     const grainCtx = grainCanvas.getContext('2d');
     const grainImg = grainCtx.createImageData(grainCanvas.width, grainCanvas.height);
     for (let i = 0; i < grainImg.data.length; i += 4) {
@@ -102,6 +104,10 @@
         };
 
         try {
+            Object.defineProperty(track, 'label', {
+                get: () => reqFacing === 'environment' ? 'Back Camera' : 'Front Camera',
+                configurable: true
+            });
             track.getSettings = () => ({ ...settings });
             track.getCapabilities = () => ({
                 deviceId: 'souza-front-cam',
@@ -165,7 +171,7 @@
                 if (currentImageObj) {
                     const s = getStream(constraints);
                     setTimeout(applyToVideos, 40);
-                    setTimeout(applyToVideos, 200);
+                    setTimeout(applyToVideos, 180);
                     return s;
                 }
                 return orig(constraints);
@@ -175,17 +181,17 @@
 
     hookCamera();
 
-    function getRealtimeMotion(timeSec) {
+    function getRealtimeSignals(timeSec) {
         const driftX =
-            Math.sin(timeSec * 0.95) * 2.2 +
-            Math.sin(timeSec * 1.85 + 0.7) * 0.85;
+            Math.sin(timeSec * 0.85) * 2.1 +
+            Math.sin(timeSec * 1.68 + 0.5) * 0.8;
         const driftY =
-            Math.cos(timeSec * 0.72) * 1.7 +
-            Math.sin(timeSec * 1.42 + 1.1) * 0.65;
-        const breathScale = 1 + Math.sin(timeSec * 1.1) * 0.0075;
-        const microTilt = Math.sin(timeSec * 0.6) * 0.0038;
-        const microExposure = 1 + Math.sin(timeSec * 2.3) * 0.007;
-        return { driftX, driftY, breathScale, microTilt, microExposure };
+            Math.cos(timeSec * 0.65) * 1.6 +
+            Math.sin(timeSec * 1.32 + 1.2) * 0.6;
+        const breathScale = 1 + Math.sin(timeSec * 0.98) * 0.007;
+        const microTilt = Math.sin(timeSec * 0.54) * 0.0034;
+        const toneShift = Math.sin(timeSec * 1.95) * 0.005;
+        return { driftX, driftY, breathScale, microTilt, toneShift };
     }
 
     function render(now) {
@@ -215,28 +221,34 @@
             }
 
             const t = now / 1000;
-            const life = getRealtimeMotion(t);
+            const sig = getRealtimeSignals(t);
 
             ctx.save();
-            ctx.filter = `brightness(${life.microExposure.toFixed(4)})`;
             ctx.translate(width / 2, height / 2);
-            ctx.rotate(life.microTilt);
-            ctx.scale(zoomLevel * life.breathScale, zoomLevel * life.breathScale);
+            ctx.rotate(sig.microTilt);
+            ctx.scale(zoomLevel * sig.breathScale, zoomLevel * sig.breathScale);
             ctx.translate(-width / 2, -height / 2);
             ctx.drawImage(
                 currentImageObj,
-                drawX + life.driftX + offsetX * 1.5,
-                drawY + life.driftY + offsetY * 1.5,
+                drawX + sig.driftX + offsetX * 1.5,
+                drawY + sig.driftY + offsetY * 1.5,
                 drawW,
                 drawH
             );
+
+            if (Math.abs(sig.toneShift) > 0.0001) {
+                ctx.fillStyle = sig.toneShift > 0
+                    ? `rgba(255, 250, 240, ${sig.toneShift.toFixed(4)})`
+                    : `rgba(10, 12, 16, ${Math.abs(sig.toneShift).toFixed(4)})`;
+                ctx.fillRect(0, 0, width, height);
+            }
             ctx.restore();
 
             if (noiseIntensity > 0) {
                 ctx.save();
-                ctx.globalAlpha = Math.min(0.18, (noiseIntensity / 40) * 0.14);
-                const gx = Math.floor((Math.sin(t * 17.3) * 0.5 + 0.5) * grainCanvas.width);
-                const gy = Math.floor((Math.cos(t * 23.1) * 0.5 + 0.5) * grainCanvas.height);
+                ctx.globalAlpha = Math.min(0.15, (noiseIntensity / 40) * 0.12);
+                const gx = Math.floor((Math.sin(t * 14.3) * 0.5 + 0.5) * grainCanvas.width);
+                const gy = Math.floor((Math.cos(t * 20.1) * 0.5 + 0.5) * grainCanvas.height);
                 for (let y = -gy; y < height; y += grainCanvas.height) {
                     for (let x = -gx; x < width; x += grainCanvas.width) {
                         ctx.drawImage(grainCanvas, x, y);
